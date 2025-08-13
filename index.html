@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BDO Crafting Market Tracker (Mobile)</title>
+    <!-- Bootstrap CSS -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
+    <style>
+        body { padding: 10px; font-size: 14px; }
+        .table { font-size: 12px; }
+        .buy { color: green; font-weight: bold; }
+        .sell { color: red; font-weight: bold; }
+        .btn-sm { margin: 5px; }
+        @media (max-width: 576px) {
+            .table thead { display: none; }
+            .table tr { display: block; margin-bottom: 10px; border: 1px solid #ddd; padding: 5px; }
+            .table td { display: block; text-align: left; }
+            .table td::before { content: attr(data-label) ": "; font-weight: bold; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h4>BDO Crafting Market Tracker</h4>
+        <button id="refresh-btn" class="btn btn-primary btn-sm">Refresh</button>
+        <button id="toggle-auto" class="btn btn-secondary btn-sm">Auto-Refresh</button>
+        <button id="export-csv" class="btn btn-info btn-sm">Export CSV</button>
+        <table class="table table-bordered" id="marketTable">
+            <thead>
+                <tr>
+                    <th>Item</th>
+                    <th>Price</th>
+                    <th>Low</th>
+                    <th>High</th>
+                    <th>Var</th>
+                    <th>Rec</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+
+    <!-- jQuery -->
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <!-- Bootstrap JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.min.js"></script>
+    <script>
+        // Item IDs for crafting items
+        const items = [
+            { id: 7155, name: "Bluffer Mushroom" },
+            { id: 5001, name: "Clear Liquid Reagent" },
+            { id: 7211, name: "Pickled Vegetables" },
+            { id: 9258, name: "Valencia Meal" },
+            { id: 503, name: "Elixir of Energy" },
+            { id: 4443, name: "Trace of Savagery" }
+        ];
+
+        let autoRefreshInterval = null;
+
+        // Function to format numbers with commas
+        function formatNumber(num) {
+            return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+        }
+
+        // Function to fetch and update data
+        function fetchMarketData() {
+            const tbody = $('#marketTable tbody');
+            tbody.empty(); // Clear existing rows
+            items.forEach(item => {
+                // Fetch current price
+                $.getJSON(`https://api.arsha.io/v1/na/price?id=${item.id}`, priceData => {
+                    // Fetch price history
+                    $.getJSON(`https://api.arsha.io/v1/na/history?id=${item.id}&sid=0`, historyData => {
+                        // Parse history (string of semicolon-separated values)
+                        const prices = historyData.resultMsg.split(';').map(Number).filter(n => n > 0);
+                        const lowPrice = prices.length ? Math.min(...prices) : 0;
+                        const highPrice = prices.length ? Math.max(...prices) : 0;
+                        const currentPrice = priceData.basePrice || 0;
+                        const variation = highPrice - lowPrice;
+
+                        // Recommendation logic (buy if near low, sell if near high)
+                        const threshold = variation * 0.2; // 20% of variation range
+                        let recommendation = '';
+                        if (currentPrice && currentPrice <= lowPrice + threshold) {
+                            recommendation = '<span class="buy">Buy Now</span>';
+                        } else if (currentPrice && currentPrice >= highPrice - threshold) {
+                            recommendation = '<span class="sell">Sell Now</span>';
+                        }
+
+                        // Add row to table
+                        tbody.append(`
+                            <tr>
+                                <td data-label="Item">${item.name}</td>
+                                <td data-label="Price">${formatNumber(currentPrice)}</td>
+                                <td data-label="Low">${formatNumber(lowPrice)}</td>
+                                <td data-label="High">${formatNumber(highPrice)}</td>
+                                <td data-label="Var">${formatNumber(variation)}</td>
+                                <td data-label="Rec">${recommendation}</td>
+                            </tr>
+                        `);
+                    }).fail(() => {
+                        tbody.append(`
+                            <tr>
+                                <td data-label="Item">${item.name}</td>
+                                <td data-label="Price" colspan="5">Error fetching data</td>
+                            </tr>
+                        `);
+                    });
+                }).fail(() => {
+                    tbody.append(`
+                        <tr>
+                            <td data-label="Item">${item.name}</td>
+                            <td data-label="Price" colspan="5">Error fetching data</td>
+                        </tr>
+                    `);
+                });
+            });
+        }
+
+        // Initial data fetch
+        fetchMarketData();
+
+        // Manual refresh button
+        $('#refresh-btn').on('click', fetchMarketData);
+
+        // Auto-refresh toggle
+        $('#toggle-auto').on('click', function() {
+            if (autoRefreshInterval) {
+                clearInterval(autoRefreshInterval);
+                autoRefreshInterval = null;
+                $(this).text('Auto-Refresh');
+            } else {
+                autoRefreshInterval = setInterval(fetchMarketData, 600000); // Refresh every 10 minutes
+                $(this).text('Stop Auto-Refresh');
+            }
+        });
+
+        // Export to CSV
+        $('#export-csv').on('click', function() {
+            const csv = ['Item,Current Price,7-Day Low,7-Day High,Variation,Recommendation'];
+            $('#marketTable tbody tr').each(function() {
+                const row = $(this).find('td').map(function() {
+                    return $(this).text().replace(/,/g, '');
+                }).get();
+                csv.push(row.join(','));
+            });
+
+            const blob = new Blob([csv.join('\n')], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.setAttribute('href', url);
+            a.setAttribute('download', 'bdo_market_data.csv');
+            a.click();
+            window.URL.revokeObjectURL(url);
+        });
+    </script>
+</body>
+</html>
